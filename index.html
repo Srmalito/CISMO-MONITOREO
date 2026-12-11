@@ -1,0 +1,2156 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SismoPerú Live — Monitor Sísmico y Sismógrafo de Frecuencia</title>
+
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- Leaflet CSS & JS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script>
+    // Respaldo: si unpkg falla, cargar Leaflet desde jsDelivr
+    if (!window.L) {
+      document.write('<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />');
+      document.write('<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"><\/script>');
+    }
+  </script>
+
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+
+  <style>
+    /* Scrollbar sutil y moderno */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0f172a;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #475569;
+    }
+
+    /* Altura explícita del mapa (no depende de Tailwind CDN, que genera CSS de forma asíncrona) */
+    #map {
+      position: relative;
+      width: 100%;
+      height: 520px;
+      background: #0b1220;
+    }
+    @media (max-width: 640px) {
+      #map { height: 420px; }
+    }
+    .leaflet-container {
+      font-family: 'Inter', system-ui, sans-serif;
+      background: #0b1220;
+    }
+    /* Evita que el preflight de Tailwind deforme los tiles */
+    .leaflet-container img {
+      max-width: none !important;
+      max-height: none !important;
+    }
+    .map-fallback {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      color: #94a3b8;
+      font-size: 14px;
+    }
+
+    /* Estilos de Popups de Leaflet en tema oscuro */
+    .leaflet-popup-content-wrapper {
+      background: rgba(15, 23, 42, 0.96);
+      color: #f1f5f9;
+      border: 1px solid rgba(51, 65, 85, 0.9);
+      border-radius: 14px;
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(8px);
+    }
+    .leaflet-popup-tip {
+      background: rgba(15, 23, 42, 0.96);
+      border: 1px solid rgba(51, 65, 85, 0.9);
+    }
+    .leaflet-popup-close-button {
+      color: #94a3b8 !important;
+      padding: 6px 8px 0 0 !important;
+    }
+    .leaflet-popup-close-button:hover {
+      color: #f8fafc !important;
+    }
+
+    /* Anillo pulsante en el epicentro activo */
+    .seismic-pulse-ring {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 9999px;
+      border: 3px solid var(--pulse-color, #ef4444);
+      background: var(--pulse-bg, rgba(239, 68, 68, 0.2));
+      animation: seismicPulse 1.9s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+      pointer-events: none;
+    }
+
+    @keyframes seismicPulse {
+      0% {
+        transform: scale(0.35);
+        opacity: 0.95;
+      }
+      70% {
+        transform: scale(1.7);
+        opacity: 0.18;
+      }
+      100% {
+        transform: scale(2.1);
+        opacity: 0;
+      }
+    }
+
+    /* Animación de latido cardíaco sísmico sincronizado */
+    @keyframes heartBeatSeismic {
+      0%, 100% { transform: scale(1); opacity: 0.85; }
+      18% { transform: scale(1.32); opacity: 1; }
+      32% { transform: scale(0.95); opacity: 0.9; }
+      48% { transform: scale(1.18); opacity: 1; }
+      68% { transform: scale(1); opacity: 0.85; }
+    }
+    .ecg-heartbeat {
+      animation: heartBeatSeismic var(--beat-duration, 1.2s) ease-in-out infinite;
+    }
+
+    /* Tooltip de línea de distancia en Leaflet */
+    .distance-line-tooltip {
+      background: rgba(15, 23, 42, 0.92) !important;
+      border: 1px solid rgba(56, 189, 248, 0.45) !important;
+      color: #7dd3fc !important;
+      font-family: 'JetBrains Mono', monospace !important;
+      font-size: 11px !important;
+      font-weight: 600 !important;
+      border-radius: 9999px !important;
+      padding: 2px 8px !important;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45) !important;
+    }
+    .distance-line-tooltip::before {
+      display: none !important;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 font-sans antialiased selection:bg-cyan-500/30 selection:text-cyan-200 min-h-screen">
+
+  <!-- Barra de Navegación Superior -->
+  <header class="sticky top-0 z-[1000] bg-slate-950/90 backdrop-blur-md border-b border-slate-800/80">
+    <div class="max-w-[1600px] mx-auto px-4 sm:px-6 py-3 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+
+      <!-- Marca y Estado en Vivo -->
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 to-amber-500 text-white shadow-lg shadow-rose-500/20 shrink-0">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+            </svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-white">SismoPerú Live</h1>
+              <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                En Vivo
+              </span>
+            </div>
+            <p class="text-[11px] text-slate-400 flex items-center gap-2">
+              <span>API USGS Perú</span>
+              <span>&bull;</span>
+              <span id="refresh-countdown" class="font-mono text-cyan-400">Próx. actualización: 60s</span>
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Controles de Filtros y Acciones -->
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Periodo -->
+        <div class="flex items-center bg-slate-900 border border-slate-800 rounded-xl px-2.5 py-1.5">
+          <label for="filter-days" class="text-[11px] uppercase tracking-wider text-slate-400 mr-2 font-semibold">Periodo</label>
+          <select id="filter-days" class="bg-transparent text-xs sm:text-sm font-medium text-slate-100 focus:outline-none cursor-pointer">
+            <option value="1" class="bg-slate-900">Últimas 24h</option>
+            <option value="7" selected class="bg-slate-900">Últimos 7 días</option>
+            <option value="30" class="bg-slate-900">Últimos 30 días</option>
+          </select>
+        </div>
+
+        <!-- Magnitud mínima -->
+        <div class="flex items-center bg-slate-900 border border-slate-800 rounded-xl px-2.5 py-1.5">
+          <label for="filter-minmag" class="text-[11px] uppercase tracking-wider text-slate-400 mr-2 font-semibold">Mag.</label>
+          <select id="filter-minmag" class="bg-transparent text-xs sm:text-sm font-medium text-slate-100 focus:outline-none cursor-pointer">
+            <option value="2.5" selected class="bg-slate-900">2.5+</option>
+            <option value="4.0" class="bg-slate-900">4.0+</option>
+            <option value="5.0" class="bg-slate-900">5.0+</option>
+          </select>
+        </div>
+
+        <!-- Ordenar por -->
+        <div class="flex items-center bg-slate-900 border border-slate-800 rounded-xl px-2.5 py-1.5">
+          <label for="filter-sort" class="text-[11px] uppercase tracking-wider text-slate-400 mr-2 font-semibold">Orden</label>
+          <select id="filter-sort" class="bg-transparent text-xs sm:text-sm font-medium text-slate-100 focus:outline-none cursor-pointer">
+            <option value="recent" selected class="bg-slate-900">Más reciente</option>
+            <option value="magnitude" class="bg-slate-900">Mayor magnitud</option>
+            <option value="distance" class="bg-slate-900">Más cercano</option>
+          </select>
+        </div>
+
+        <!-- Botón Geolocalización -->
+        <button
+          id="btn-geolocate"
+          type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs sm:text-sm font-medium text-slate-200 transition active:scale-[0.98]"
+          title="Usar mi ubicación actual para calcular distancias"
+        >
+          <svg class="w-4 h-4 text-cyan-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M12 2v3m0 14v3M2 12h3m14 0h3"></path>
+          </svg>
+          <span id="geolocate-label">Ref: Lima</span>
+        </button>
+
+        <!-- Botón Cambiar Tema de Mapa -->
+        <button
+          id="btn-toggle-map-theme"
+          type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs sm:text-sm font-medium text-slate-200 transition active:scale-[0.98]"
+          title="Alternar entre mapa oscuro y mapa claro"
+        >
+          <svg class="w-4 h-4 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon>
+            <line x1="8" y1="2" x2="8" y2="18"></line>
+            <line x1="16" y1="6" x2="16" y2="22"></line>
+          </svg>
+          <span id="map-theme-label">Mapa Claro</span>
+        </button>
+
+        <!-- Botón Actualizar -->
+        <button
+          id="btn-refresh"
+          type="button"
+          class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs sm:text-sm font-bold transition shadow-lg shadow-cyan-500/20 active:scale-[0.98]"
+        >
+          <svg id="refresh-icon" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <polyline points="1 20 1 14 7 14"></polyline>
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+          </svg>
+          <span>Actualizar</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Contenido principal -->
+  <main class="max-w-[1600px] mx-auto px-4 sm:px-6 py-5 space-y-5">
+
+    <!-- Banner de Alerta Automática de Nuevo Sismo Detectado -->
+    <div id="new-quake-banner" class="hidden rounded-2xl bg-gradient-to-r from-rose-950/90 via-slate-900/95 to-amber-950/80 border border-rose-500/50 p-4 shadow-lg shadow-rose-950/40">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <span class="relative flex h-3.5 w-3.5 shrink-0">
+            <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
+            <span class="relative inline-flex rounded-full h-3.5 w-3.5 bg-rose-500"></span>
+          </span>
+          <div>
+            <p class="text-xs font-bold uppercase tracking-wider text-rose-300">Nuevo sismo detectado en vivo</p>
+            <p id="new-quake-text" class="text-sm font-semibold text-white mt-0.5">--</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button id="btn-focus-new-quake" type="button" class="px-3.5 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-xs font-semibold transition">
+            Ubicar y analizar
+          </button>
+          <button id="btn-dismiss-alert" type="button" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium transition">
+            Cerrar
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Banner de error (oculto por defecto) -->
+    <div id="error-banner" class="hidden rounded-2xl bg-red-950/80 border border-red-500/40 p-4 text-sm text-red-200 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5">
+        <svg class="w-5 h-5 text-red-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="12" y1="8" x2="12" y2="12"></line>
+          <line x1="12" y1="16" x2="12.01" y2="16"></line>
+        </svg>
+        <span id="error-banner-text">No se pudieron cargar los datos del USGS. Intenta nuevamente.</span>
+      </div>
+      <button id="btn-retry-fetch" type="button" class="px-3 py-1 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-400/30 text-xs font-semibold text-red-100 transition">
+        Reintentar
+      </button>
+    </div>
+
+    <!-- Sección 1: Tarjetas KPI de Resumen -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4" aria-label="Resumen de actividad sísmica">
+      <!-- KPI 1: Total de sismos -->
+      <div class="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 flex flex-col justify-between">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Sismos Registrados</span>
+          <span class="px-2 py-0.5 rounded-md bg-cyan-500/10 text-cyan-300 text-[11px] font-mono border border-cyan-500/20" id="kpi-period-tag">7 días</span>
+        </div>
+        <div class="mt-2 flex items-baseline gap-2">
+          <span id="kpi-total" class="text-3xl font-extrabold font-mono text-white">--</span>
+          <span class="text-xs text-slate-400">eventos en Perú</span>
+        </div>
+        <p id="kpi-last-updated" class="text-[11px] text-slate-500 mt-2 truncate">Última consulta: --</p>
+      </div>
+
+      <!-- KPI 2: Mayor magnitud -->
+      <div class="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 flex flex-col justify-between">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Mayor Magnitud</span>
+          <span class="px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-300 text-[11px] font-mono border border-rose-500/20">Máx. Mw</span>
+        </div>
+        <div class="mt-2 flex items-baseline gap-2">
+          <span id="kpi-max-mag" class="text-3xl font-extrabold font-mono text-rose-400">--</span>
+          <span id="kpi-max-depth" class="text-xs text-slate-400">Prof: -- km</span>
+        </div>
+        <p id="kpi-max-place" class="text-[11px] text-slate-400 mt-2 truncate">--</p>
+      </div>
+
+      <!-- KPI 3: Sismo más cercano -->
+      <div class="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 flex flex-col justify-between">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Más Cercano</span>
+          <span id="kpi-ref-badge" class="px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-300 text-[11px] font-mono border border-amber-500/20">a Lima</span>
+        </div>
+        <div class="mt-2 flex items-baseline gap-2">
+          <span id="kpi-nearest-dist" class="text-3xl font-extrabold font-mono text-amber-400">--</span>
+          <span class="text-xs text-slate-400">km</span>
+        </div>
+        <p id="kpi-nearest-info" class="text-[11px] text-slate-400 mt-2 truncate">--</p>
+      </div>
+
+      <!-- KPI 4: Profundidad promedio y desglose -->
+      <div class="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 flex flex-col justify-between">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Profundidad Media</span>
+          <span class="text-[11px] font-mono text-slate-400">km</span>
+        </div>
+        <div class="mt-2 flex items-baseline gap-2">
+          <span id="kpi-avg-depth" class="text-3xl font-extrabold font-mono text-cyan-400">--</span>
+          <span class="text-xs text-slate-400">km promedio</span>
+        </div>
+        <!-- Barra de distribución -->
+        <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden flex mt-2.5">
+          <div id="bar-shallow" class="bg-red-500 h-full transition-all duration-500" style="width: 0%"></div>
+          <div id="bar-inter" class="bg-amber-500 h-full transition-all duration-500" style="width: 0%"></div>
+          <div id="bar-deep" class="bg-cyan-500 h-full transition-all duration-500" style="width: 0%"></div>
+        </div>
+        <div class="flex items-center justify-between text-[11px] text-slate-400 mt-1.5">
+          <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-red-500"></span><span id="pct-shallow">0%</span> Sup.</span>
+          <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-500"></span><span id="pct-inter">0%</span> Int.</span>
+          <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-cyan-500"></span><span id="pct-deep">0%</span> Prof.</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Sección Destacada: Monitor Sismográfico de Frecuencia en Vivo (Estilo ECG / Latidos) -->
+    <section class="rounded-2xl bg-slate-900/90 border border-slate-800 overflow-hidden shadow-2xl shadow-black/40" aria-label="Monitor Sismográfico de Frecuencia en Vivo">
+      <!-- Cabecera del Monitor Sismográfico -->
+      <div class="px-4 sm:px-5 py-3.5 border-b border-slate-800 bg-slate-950/70 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <!-- Indicador de pulso sincronizado -->
+          <div id="ecg-heart-indicator" class="ecg-heartbeat flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-400">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 12h-4l-3 9L9 3l-3 9H2"></path>
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="text-sm sm:text-base font-bold text-white tracking-tight">Monitor Sismográfico de Frecuencia (ECG en Vivo)</h2>
+              <span id="ecg-status-badge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">
+                Reposo
+              </span>
+            </div>
+            <p id="ecg-active-event" class="text-xs text-slate-400 truncate mt-0.5">
+              Esperando señal sísmica o selección de evento en el mapa...
+            </p>
+          </div>
+        </div>
+
+        <!-- Controles del sismógrafo: Audio, Reproducir Onda y Simular Pulso -->
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            id="btn-toggle-audio"
+            type="button"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-300 transition active:scale-[0.98]"
+            title="Activar o silenciar el bip cardíaco de alerta sísmica"
+          >
+            <svg id="audio-icon-muted" class="w-4 h-4 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <line x1="23" y1="9" x2="17" y2="15"></line>
+              <line x1="17" y1="9" x2="23" y2="15"></line>
+            </svg>
+            <svg id="audio-icon-on" class="hidden w-4 h-4 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            </svg>
+            <span id="audio-btn-label">Audio: Silenciado</span>
+          </button>
+
+          <button
+            id="btn-replay-wave"
+            type="button"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-xs font-semibold text-cyan-300 transition active:scale-[0.98]"
+          >
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="5 3 19 12 5 21 5 3"></polygon>
+            </svg>
+            <span>Reproducir Onda</span>
+          </button>
+
+          <button
+            id="btn-simulate-pulse"
+            type="button"
+            class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/45 text-xs font-semibold text-rose-200 transition active:scale-[0.98]"
+          >
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+            </svg>
+            <span>Simular Pulso Sísmico</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Cuerpo del Monitor: Canvas 60fps + Panel de Métricas Sismológicas -->
+      <div class="grid grid-cols-1 xl:grid-cols-12">
+        <!-- Canvas Osciloscopio / ECG -->
+        <div class="xl:col-span-8 relative bg-[#040914] border-b xl:border-b-0 xl:border-r border-slate-800/90 min-h-[220px] sm:min-h-[250px]">
+          <canvas id="seismograph-canvas" class="w-full h-full block"></canvas>
+
+          <!-- Etiquetas técnicas superpuestas en esquina -->
+          <div class="absolute top-3 left-3.5 flex flex-wrap items-center gap-2 pointer-events-none">
+            <span class="font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded bg-slate-950/80 border border-slate-800 text-slate-300">
+              CANAL Z-VERT &bull; 60 FPS
+            </span>
+            <span id="ecg-phase-pill" class="font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded bg-slate-950/80 border border-emerald-500/30 text-emerald-300">
+              FASE: MICROSISMO BASE
+            </span>
+          </div>
+
+          <div class="absolute bottom-2.5 right-3.5 flex items-center gap-3 font-mono text-[10px] text-slate-400 pointer-events-none">
+            <span>Onda P (Compresiva)</span>
+            <span>&bull;</span>
+            <span>Onda S (Corte / Pico)</span>
+            <span>&bull;</span>
+            <span>Coda Superficial</span>
+          </div>
+        </div>
+
+        <!-- Métricas de Frecuencia y Dinámica Sísmica -->
+        <div class="xl:col-span-4 p-4 sm:p-5 bg-slate-950/50 grid grid-cols-2 gap-3 content-center">
+          <!-- Métrica 1: Frecuencia Dominante -->
+          <div class="rounded-xl bg-slate-900/90 border border-slate-800 p-3">
+            <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Frecuencia Dominante</p>
+            <div class="flex items-baseline gap-1.5 mt-1">
+              <span id="metric-freq-hz" class="font-mono text-2xl font-bold text-emerald-400">1.20</span>
+              <span class="font-mono text-xs text-slate-400">Hz</span>
+            </div>
+            <p id="metric-freq-desc" class="text-[11px] text-slate-500 mt-1">Oscilación base normal</p>
+          </div>
+
+          <!-- Métrica 2: Ritmo / Pulsaciones Equivalentes -->
+          <div class="rounded-xl bg-slate-900/90 border border-slate-800 p-3">
+            <div class="flex items-center justify-between">
+              <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Ritmo / Ciclos</p>
+              <span id="metric-beat-dot" class="ecg-heartbeat w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399]"></span>
+            </div>
+            <div class="flex items-baseline gap-1.5 mt-1">
+              <span id="metric-bpm" class="font-mono text-2xl font-bold text-white">72</span>
+              <span class="font-mono text-xs text-slate-400">ppm eq.</span>
+            </div>
+            <p id="metric-period-sec" class="text-[11px] text-slate-500 mt-1">Periodo T: 0.83 s</p>
+          </div>
+
+          <!-- Métrica 3: Brecha Onda P -> S -->
+          <div class="rounded-xl bg-slate-900/90 border border-slate-800 p-3">
+            <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Brecha Onda P &rarr; S</p>
+            <div class="flex items-baseline gap-1.5 mt-1">
+              <span id="metric-ps-gap" class="font-mono text-2xl font-bold text-cyan-400">--</span>
+              <span class="font-mono text-xs text-slate-400">seg</span>
+            </div>
+            <p id="metric-hypo-dist" class="text-[11px] text-slate-500 mt-1">Dist. hipocentral: -- km</p>
+          </div>
+
+          <!-- Métrica 4: Intensidad / Aceleración Estimada -->
+          <div class="rounded-xl bg-slate-900/90 border border-slate-800 p-3">
+            <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Intensidad / PGA</p>
+            <div class="flex items-baseline gap-1.5 mt-1">
+              <span id="metric-mmi" class="font-mono text-2xl font-bold text-amber-400">I</span>
+              <span id="metric-pga" class="font-mono text-xs text-slate-400">0.10 %g</span>
+            </div>
+            <p id="metric-mmi-desc" class="text-[11px] text-slate-500 mt-1">No perceptible</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Sección 2: Mapa Interactivo + Feed Lateral -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <!-- Mapa Leaflet -->
+      <div class="lg:col-span-8 rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden relative min-h-[420px] sm:min-h-[520px] shadow-xl shadow-black/30">
+        <div id="map" class="z-0"></div>
+
+        <!-- Leyenda Flotante -->
+        <div class="absolute bottom-4 left-4 z-[500] rounded-xl bg-slate-950/90 backdrop-blur-md border border-slate-800 p-3 text-xs w-52 shadow-lg">
+          <p class="font-bold text-slate-200 uppercase tracking-wider text-[10px] mb-2">Profundidad del Epicentro</p>
+          <div class="space-y-1.5">
+            <div class="flex items-center gap-2">
+              <span class="w-3 h-3 rounded-full bg-red-500 ring-2 ring-red-500/30"></span>
+              <span class="text-slate-200">Superficial</span>
+              <span class="text-slate-400 text-[11px] ml-auto">&lt; 60 km</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="w-3 h-3 rounded-full bg-amber-500 ring-2 ring-amber-500/30"></span>
+              <span class="text-slate-200">Intermedio</span>
+              <span class="text-slate-400 text-[11px] ml-auto">60 – 120 km</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="w-3 h-3 rounded-full bg-cyan-500 ring-2 ring-cyan-500/30"></span>
+              <span class="text-slate-200">Profundo</span>
+              <span class="text-slate-400 text-[11px] ml-auto">&gt; 120 km</span>
+            </div>
+          </div>
+          <p class="text-[10px] text-slate-500 mt-2 pt-2 border-t border-slate-800">
+            El tamaño del círculo escala según la magnitud (Mw).
+          </p>
+        </div>
+      </div>
+
+      <!-- Feed Lateral de Sismos -->
+      <aside class="lg:col-span-4 rounded-2xl bg-slate-900/90 border border-slate-800 flex flex-col max-h-[520px] overflow-hidden shadow-xl shadow-black/30">
+        <div class="px-4 py-3.5 border-b border-slate-800 flex items-center justify-between bg-slate-950/50">
+          <div>
+            <h2 class="text-sm font-bold text-white">Eventos Recientes</h2>
+            <p class="text-[11px] text-slate-400">Haz clic para enfocar y ver su onda ECG</p>
+          </div>
+          <span id="feed-count-badge" class="px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono text-xs font-semibold">0</span>
+        </div>
+
+        <div id="quake-feed-list" class="flex-1 overflow-y-auto p-3 space-y-2.5">
+          <!-- Tarjetas inyectadas dinámicamente -->
+          <div class="text-center py-12 text-slate-500 text-sm">Cargando reportes sísmicos...</div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- Sección 3: Gráficos Analíticos (Chart.js) -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-5" aria-label="Gráficos analíticos">
+      <!-- Gráfico 1: Evolución de Magnitudes -->
+      <div class="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 sm:p-5">
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <h3 class="text-sm font-bold text-white">Evolución de Magnitudes en el Tiempo</h3>
+            <p class="text-xs text-slate-400">Cronología de sismos registrados en el periodo seleccionado</p>
+          </div>
+          <span class="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-800 text-cyan-300">Mw vs Tiempo</span>
+        </div>
+        <div class="relative h-64">
+          <canvas id="chart-timeline"></canvas>
+        </div>
+      </div>
+
+      <!-- Gráfico 2: Dispersión Profundidad vs Magnitud -->
+      <div class="rounded-2xl bg-slate-900/90 border border-slate-800 p-4 sm:p-5">
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <h3 class="text-sm font-bold text-white">Profundidad vs. Magnitud</h3>
+            <p class="text-xs text-slate-400">Distribución hipocentral (eje vertical invertido por profundidad)</p>
+          </div>
+          <span class="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-800 text-amber-300">km vs Mw</span>
+        </div>
+        <div class="relative h-64">
+          <canvas id="chart-scatter"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pie de página -->
+    <footer class="pt-2 pb-6 text-center text-xs text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-2 border-t border-slate-900">
+      <p>SismoPerú Live &bull; Datos sísmicos abiertos provistos en vivo por el USGS (United States Geological Survey).</p>
+      <p>Zona horaria: América/Lima (PET, UTC-5) &bull; Coordenadas Perú: [-18.5° a 0.5° Lat, -81.5° a -68.5° Lon]</p>
+    </footer>
+
+  </main>
+
+  <!-- Contenedor de Notificaciones Toast -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-[2000] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <script>
+    /**
+     * ============================================================================
+     * SismoPerú Live - Lógica Principal + Sismógrafo ECG de Frecuencia en Vivo
+     * ============================================================================
+     * Conecta con la API GeoJSON del USGS filtrada para el Perú, calcula distancias
+     * con la fórmula de Haversine, renderiza el mapa Leaflet, actualiza Chart.js
+     * y anima el Monitor Sismográfico de Frecuencia estilo Electrocardiograma.
+     */
+
+    // --- Constantes y Configuración ---
+    const USGS_ENDPOINT = 'https://earthquake.usgs.gov/fdsnws/event/1/query';
+    const PERU_BBOX = {
+      minlatitude: -18.5,
+      maxlatitude: 0.5,
+      minlongitude: -81.5,
+      maxlongitude: -68.5,
+    };
+    const PERU_CENTER = [-9.5, -75.0];
+    const PERU_ZOOM = 5;
+    const LIMA_COORDS = { lat: -12.0464, lon: -77.0428, label: 'Lima' };
+    const AUTO_REFRESH_SECONDS = 60;
+
+    // --- Estado Global de la Aplicación ---
+    const state = {
+      earthquakes: [],          // Arreglo procesado de sismos
+      knownIds: new Set(),      // IDs ya vistos para detectar sismos nuevos en vivo
+      hasInitialLoad: false,
+      latestNewQuakeId: null,
+      selectedId: null,         // ID del sismo actualmente seleccionado
+      userLocation: { ...LIMA_COORDS, isCustom: false },
+      timeframeDays: 7,
+      minMagnitude: 2.5,
+      sortBy: 'recent',         // 'recent' | 'magnitude' | 'distance'
+      isDarkMap: true,
+      countdown: AUTO_REFRESH_SECONDS,
+      isLoading: false,
+      audioEnabled: false,
+    };
+
+    // Referencias de Leaflet y Chart.js
+    let map = null;
+    let darkTileLayer = null;
+    let lightTileLayer = null;
+    let markersLayer = null;
+    let pulseLayer = null;
+    let distanceLineLayer = null;
+    let referenceMarker = null;
+    const markerMap = new Map(); // id -> Leaflet CircleMarker
+
+    let timelineChart = null;
+    let scatterChart = null;
+    let countdownInterval = null;
+    let audioCtx = null;
+
+    // --- Motor del Monitor Sismográfico de Frecuencia (ECG 60fps) ---
+    const ecg = {
+      canvas: null,
+      ctx: null,
+      width: 0,
+      height: 0,
+      dpr: 1,
+      samples: [],
+      maxSamples: 420,
+      sweepX: 0,
+      phaseTime: 0,
+      lastFrameTime: 0,
+      activeEvent: null,        // Evento sísmico actualmente modelado
+      pulseActive: false,       // Si está reproduciendo un pulso sísmico completo
+      pulseElapsed: 0,          // Segundos transcurridos desde el disparo del pulso
+      pulseDuration: 5.8,       // Duración total de la secuencia P -> S -> Coda
+      sWaveBeeped: false,       // Para emitir un solo beep por pico de Onda S
+      metrics: {
+        freqHz: 1.2,
+        bpmEq: 72,
+        psGapSec: 0,
+        hypoDistKm: 0,
+        mmiRoman: 'I',
+        mmiLabel: 'No perceptible',
+        pgaG: 0.001,
+        status: 'Reposo',
+        strokeColor: '#10b981', // emerald-500
+        glowColor: 'rgba(16, 185, 129, 0.75)',
+        amplitudeScale: 0.25,
+      },
+    };
+
+    // --- Utilidades Geográficas y de Formato ---
+
+    /**
+     * Calcula la distancia geodésica en kilómetros entre dos coordenadas (Fórmula de Haversine).
+     */
+    function calculateHaversineKm(lat1, lon1, lat2, lon2) {
+      const R = 6371; // Radio medio de la Tierra en km
+      const toRad = (deg) => (deg * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return R * c;
+    }
+
+    /**
+     * Formatea una marca de tiempo UTC a hora local de Perú (America/Lima).
+     */
+    function formatPeruDateTime(timestamp) {
+      try {
+        return new Intl.DateTimeFormat('es-PE', {
+          timeZone: 'America/Lima',
+          day: '2-digit',
+          month: 'short',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true,
+        }).format(new Date(timestamp));
+      } catch {
+        return new Date(timestamp).toLocaleString('es-PE');
+      }
+    }
+
+    /**
+     * Devuelve el tiempo relativo (ej. "hace 14 min").
+     */
+    function formatRelativeTime(timestamp) {
+      const diffSec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+      if (diffSec < 60) return `hace ${diffSec}s`;
+      const diffMin = Math.floor(diffSec / 60);
+      if (diffMin < 60) return `hace ${diffMin} min`;
+      const diffHr = Math.floor(diffMin / 60);
+      if (diffHr < 24) return `hace ${diffHr} h`;
+      const diffDays = Math.floor(diffHr / 24);
+      return `hace ${diffDays} d`;
+    }
+
+    /**
+     * Clasifica un sismo según su profundidad (Superficial, Intermedio, Profundo).
+     */
+    function getDepthInfo(depthKm) {
+      if (depthKm < 60) {
+        return {
+          category: 'Superficial',
+          key: 'shallow',
+          color: '#ef4444',
+          bgRgba: 'rgba(239, 68, 68, 0.25)',
+          badgeClass: 'bg-red-500/15 text-red-300 border-red-500/35',
+          magBgClass: 'bg-red-500/20 text-red-300 border-red-500/40',
+        };
+      }
+      if (depthKm <= 120) {
+        return {
+          category: 'Intermedio',
+          key: 'inter',
+          color: '#f59e0b',
+          bgRgba: 'rgba(245, 158, 11, 0.25)',
+          badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/35',
+          magBgClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+        };
+      }
+      return {
+        category: 'Profundo',
+        key: 'deep',
+        color: '#06b6d4',
+        bgRgba: 'rgba(6, 182, 212, 0.25)',
+        badgeClass: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/35',
+        magBgClass: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40',
+      };
+    }
+
+    /**
+     * Muestra una notificación elegante tipo Toast (sin usar alert).
+     */
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+
+      const styles = {
+        success: 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200',
+        error: 'bg-rose-950/95 border-rose-500/50 text-rose-200',
+        info: 'bg-slate-900/95 border-cyan-500/40 text-slate-100',
+      }[type] || 'bg-slate-900/95 border-slate-700 text-slate-100';
+
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto rounded-xl border px-4 py-3 text-xs sm:text-sm font-medium shadow-xl backdrop-blur-md transition-all duration-300 translate-y-2 opacity-0 ${styles}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+
+      requestAnimationFrame(() => {
+        toast.classList.remove('translate-y-2', 'opacity-0');
+      });
+
+      setTimeout(() => {
+        toast.classList.add('translate-y-2', 'opacity-0');
+        setTimeout(() => toast.remove(), 300);
+      }, 3600);
+    }
+
+    // --- Modelo Sismológico y Motor ECG ---
+
+    /**
+     * Modelo sismológico simplificado para el Monitor ECG:
+     * Calcula Frecuencia Dominante (Hz), Brecha P->S (s), PGA (%g) e Intensidad MMI.
+     */
+    function computeSeismicFrequencyMetrics(eq) {
+      if (!eq) {
+        return {
+          freqHz: 1.2,
+          bpmEq: 72,
+          psGapSec: 0,
+          hypoDistKm: 0,
+          mmiRoman: 'I',
+          mmiLabel: 'No perceptible',
+          pgaG: 0.001,
+          status: 'Reposo',
+          strokeColor: '#10b981',
+          glowColor: 'rgba(16, 185, 129, 0.75)',
+          amplitudeScale: 0.2,
+        };
+      }
+
+      const mag = Math.max(1.5, eq.mag);
+      const depth = Math.max(5, eq.depth);
+      const epicentralDist = Math.max(1, eq.distanceKm);
+      const hypoDistKm = Math.sqrt(epicentralDist * epicentralDist + depth * depth);
+
+      // 1. Frecuencia dominante estimada (Hz)
+      const cornerFreqBase = Math.pow(10, 1.35 - 0.24 * mag);
+      const depthFactor = 1 / (1 + depth / 140);
+      const distAttenuation = Math.exp(-hypoDistKm / 420);
+      const rawFreq = cornerFreqBase * (0.45 + 0.55 * depthFactor) * (0.35 + 0.65 * distAttenuation);
+      const freqHz = Math.min(12.0, Math.max(0.35, rawFreq));
+
+      // 2. Brecha Onda P -> S (segundos): vp ~ 6.2 km/s, vs ~ 3.5 km/s
+      const psGapSec = hypoDistKm * (1 / 3.5 - 1 / 6.2);
+
+      // 3. Aceleración Pico del Suelo (PGA aproximada en g)
+      const log10Pga = 0.55 * mag - 1.32 * Math.log10(hypoDistKm + 15) - 1.45;
+      const pgaG = Math.min(1.5, Math.max(0.0005, Math.pow(10, log10Pga)));
+
+      // 4. Intensidad Mercalli Modificada (MMI)
+      let mmiRoman = 'I';
+      let mmiLabel = 'No perceptible';
+      if (pgaG >= 0.34) { mmiRoman = 'VIII'; mmiLabel = 'Severo'; }
+      else if (pgaG >= 0.18) { mmiRoman = 'VII'; mmiLabel = 'Muy fuerte'; }
+      else if (pgaG >= 0.092) { mmiRoman = 'VI'; mmiLabel = 'Fuerte'; }
+      else if (pgaG >= 0.039) { mmiRoman = 'V'; mmiLabel = 'Moderado'; }
+      else if (pgaG >= 0.014) { mmiRoman = 'IV'; mmiLabel = 'Ligero'; }
+      else if (pgaG >= 0.005) { mmiRoman = 'III'; mmiLabel = 'Débil'; }
+      else if (pgaG >= 0.0017) { mmiRoman = 'II'; mmiLabel = 'Muy débil'; }
+
+      let status = 'Leve';
+      let strokeColor = '#10b981';
+      let glowColor = 'rgba(16, 185, 129, 0.85)';
+
+      if (mag >= 5.5 || pgaG >= 0.04) {
+        status = 'Fuerte';
+        strokeColor = '#f43f5e';
+        glowColor = 'rgba(244, 63, 94, 0.9)';
+      } else if (mag >= 4.3 || pgaG >= 0.012) {
+        status = 'Moderado';
+        strokeColor = '#f59e0b';
+        glowColor = 'rgba(245, 158, 11, 0.85)';
+      }
+
+      const bpmEq = Math.round(Math.min(180, Math.max(42, freqHz * 36)));
+      const amplitudeScale = Math.min(1.0, Math.max(0.32, (mag - 2.0) / 4.8));
+
+      return {
+        freqHz,
+        bpmEq,
+        psGapSec,
+        hypoDistKm,
+        mmiRoman,
+        mmiLabel,
+        pgaG,
+        status,
+        strokeColor,
+        glowColor,
+        amplitudeScale,
+      };
+    }
+
+    /**
+     * Reproduce un sutil "bip" de monitor cardíaco usando Web Audio API (si está habilitado).
+     */
+    function playMonitorBeep(isStrong = false) {
+      if (!state.audioEnabled) return;
+      try {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) return;
+        if (!audioCtx) {
+          audioCtx = new AudioContextClass();
+        }
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume();
+        }
+
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(isStrong ? 960 : 780, now);
+        osc.frequency.exponentialRampToValueAtTime(isStrong ? 640 : 580, now + 0.14);
+
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(isStrong ? 0.14 : 0.09, now + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.19);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.2);
+      } catch (e) {
+        console.warn('No se pudo emitir sonido:', e);
+      }
+    }
+
+    /**
+     * Inicializa el Canvas Retina/DPI del Monitor Sismográfico y arranca el loop a 60fps.
+     */
+    function initSeismograph() {
+      ecg.canvas = document.getElementById('seismograph-canvas');
+      if (!ecg.canvas) return;
+      ecg.ctx = ecg.canvas.getContext('2d');
+      resizeSeismograph();
+      ecg.lastFrameTime = performance.now();
+      requestAnimationFrame(animateSeismograph);
+    }
+
+    function resizeSeismograph() {
+      if (!ecg.canvas || !ecg.canvas.parentElement) return;
+      const rect = ecg.canvas.parentElement.getBoundingClientRect();
+      ecg.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      ecg.width = Math.max(300, Math.floor(rect.width));
+      ecg.height = Math.max(210, Math.floor(rect.height));
+
+      ecg.canvas.width = ecg.width * ecg.dpr;
+      ecg.canvas.height = ecg.height * ecg.dpr;
+      ecg.ctx.setTransform(ecg.dpr, 0, 0, ecg.dpr, 0, 0);
+
+      const targetLen = Math.max(240, Math.floor(ecg.width / 2));
+      if (ecg.samples.length !== targetLen) {
+        ecg.samples = new Array(targetLen).fill(0);
+        ecg.maxSamples = targetLen;
+        ecg.sweepX = 0;
+      }
+    }
+
+    /**
+     * Dispara la firma sísmica en el Monitor ECG para un sismo dado y actualiza sus métricas.
+     */
+    function triggerSeismographForEvent(eq, isSimulation = false) {
+      if (!eq) return;
+      ecg.activeEvent = eq;
+      ecg.metrics = computeSeismicFrequencyMetrics(eq);
+      ecg.pulseActive = true;
+      ecg.pulseElapsed = 0;
+      ecg.sWaveBeeped = false;
+      ecg.pulseDuration = Math.min(7.5, Math.max(4.6, 3.6 + eq.mag * 0.55));
+      updateSeismographMetricsUI(eq, isSimulation);
+    }
+
+    /**
+     * Actualiza las tarjetas numéricas y badges del panel del Monitor ECG.
+     */
+    function updateSeismographMetricsUI(eq, isSimulation = false) {
+      const m = ecg.metrics;
+      const statusBadge = document.getElementById('ecg-status-badge');
+      const heartIndicator = document.getElementById('ecg-heart-indicator');
+      const beatDot = document.getElementById('metric-beat-dot');
+      const freqEl = document.getElementById('metric-freq-hz');
+
+      const paletteMap = {
+        Reposo: {
+          badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
+          icon: 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400',
+          dot: 'bg-emerald-400 shadow-[0_0_10px_#34d399]',
+          text: 'text-emerald-400',
+        },
+        Leve: {
+          badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35',
+          icon: 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400',
+          dot: 'bg-emerald-400 shadow-[0_0_10px_#34d399]',
+          text: 'text-emerald-400',
+        },
+        Moderado: {
+          badge: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
+          icon: 'bg-amber-500/15 border-amber-500/45 text-amber-400',
+          dot: 'bg-amber-400 shadow-[0_0_10px_#fbbf24]',
+          text: 'text-amber-400',
+        },
+        Fuerte: {
+          badge: 'bg-rose-500/20 text-rose-300 border-rose-500/50',
+          icon: 'bg-rose-500/20 border-rose-500/50 text-rose-400',
+          dot: 'bg-rose-500 shadow-[0_0_12px_#f43f5e]',
+          text: 'text-rose-400',
+        },
+      };
+      const palette = paletteMap[m.status] || paletteMap.Reposo;
+
+      statusBadge.className = `inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider border ${palette.badge}`;
+      statusBadge.textContent = isSimulation ? `${m.status} (Simulación)` : m.status;
+
+      heartIndicator.className = `ecg-heartbeat flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${palette.icon}`;
+      beatDot.className = `ecg-heartbeat w-2.5 h-2.5 rounded-full ${palette.dot}`;
+
+      const beatDurationSec = Math.min(1.6, Math.max(0.38, 60 / m.bpmEq));
+      heartIndicator.style.setProperty('--beat-duration', `${beatDurationSec.toFixed(2)}s`);
+      beatDot.style.setProperty('--beat-duration', `${beatDurationSec.toFixed(2)}s`);
+
+      const refName = state.userLocation.isCustom ? 'tu ubicación' : 'Lima';
+      document.getElementById('ecg-active-event').textContent = eq
+        ? `M ${eq.mag.toFixed(1)} • ${eq.place} • Prof: ${eq.depth.toFixed(0)} km • A ${Math.round(eq.distanceKm)} km de ${refName}`
+        : 'Monitoreo continuo de actividad microsísmica...';
+
+      freqEl.className = `font-mono text-2xl font-bold ${palette.text}`;
+      freqEl.textContent = m.freqHz.toFixed(2);
+      document.getElementById('metric-freq-desc').textContent =
+        m.freqHz >= 3.5 ? 'Alta frecuencia (cercano / superficial)' :
+        m.freqHz >= 1.5 ? 'Frecuencia media (intermedia)' :
+        'Baja frecuencia (onda larga / profundo)';
+
+      document.getElementById('metric-bpm').textContent = m.bpmEq;
+      document.getElementById('metric-period-sec').textContent = `Periodo T: ${(1 / m.freqHz).toFixed(2)} s`;
+
+      document.getElementById('metric-ps-gap').textContent = m.psGapSec > 0 ? m.psGapSec.toFixed(1) : '--';
+      document.getElementById('metric-hypo-dist').textContent =
+        m.hypoDistKm > 0 ? `Dist. hipocentral: ${Math.round(m.hypoDistKm)} km` : 'Dist. hipocentral: -- km';
+
+      document.getElementById('metric-mmi').textContent = m.mmiRoman;
+      document.getElementById('metric-pga').textContent = `${(m.pgaG * 100).toFixed(2)} %g`;
+      document.getElementById('metric-mmi-desc').textContent = m.mmiLabel;
+    }
+
+    /**
+     * Genera la muestra de amplitud [-1, 1] del sismógrafo estilo ECG en el instante actual.
+     */
+    function generateSeismicSample(dt) {
+      ecg.phaseTime += dt;
+      let value =
+        Math.sin(ecg.phaseTime * 5.2) * 0.025 +
+        Math.sin(ecg.phaseTime * 13.7) * 0.015 +
+        (Math.random() - 0.5) * 0.028;
+
+      const phasePill = ecg.phasePill || (ecg.phasePill = document.getElementById('ecg-phase-pill'));
+      const setPhase = (text) => {
+        if (phasePill && ecg.lastPhaseText !== text) {
+          ecg.lastPhaseText = text;
+          phasePill.textContent = text;
+        }
+      };
+
+      if (ecg.pulseActive) {
+        ecg.pulseElapsed += dt;
+        const t = ecg.pulseElapsed;
+        const amp = ecg.metrics.amplitudeScale;
+        const freq = ecg.metrics.freqHz;
+
+        const pStart = 0.25;
+        const visualPsGap = Math.min(1.35, Math.max(0.55, ecg.metrics.psGapSec * 0.025 + 0.45));
+        const sStart = pStart + visualPsGap;
+        const codaStart = sStart + 0.85;
+
+        if (t >= pStart && t < sStart) {
+          const localT = t - pStart;
+          const env = Math.sin((localT / visualPsGap) * Math.PI);
+          const pWave = Math.sin(localT * (18 + freq * 5.5)) * 0.34 * amp * env;
+          value += pWave;
+          setPhase('FASE: LLEGADA ONDA P');
+        } else if (t >= sStart && t < codaStart) {
+          const localT = t - sStart;
+          if (!ecg.sWaveBeeped) {
+            ecg.sWaveBeeped = true;
+            playMonitorBeep(ecg.metrics.status === 'Fuerte');
+          }
+          const qrsPeak =
+            -0.35 * Math.exp(-Math.pow((localT - 0.14) / 0.045, 2)) +
+            1.15 * Math.exp(-Math.pow((localT - 0.24) / 0.055, 2)) -
+            0.55 * Math.exp(-Math.pow((localT - 0.36) / 0.06, 2)) +
+            0.42 * Math.sin(localT * (12 + freq * 4.2)) * Math.exp(-localT * 2.2);
+          value += qrsPeak * amp * 0.92;
+          setPhase('FASE: PICO ONDA S (ENERGÍA MÁX.)');
+        } else if (t >= codaStart && t < ecg.pulseDuration) {
+          const localT = t - codaStart;
+          const decay = Math.exp(-localT * 1.15);
+          const coda =
+            (Math.sin(localT * (7 + freq * 2.4)) * 0.65 +
+             Math.cos(localT * (11 + freq * 1.6)) * 0.35) *
+            0.55 * amp * decay;
+          value += coda;
+          setPhase('FASE: ONDAS SUPERFICIALES / CODA');
+        } else if (t >= ecg.pulseDuration) {
+          ecg.pulseActive = false;
+          setPhase('FASE: MICROSISMO BASE');
+        }
+      } else if (ecg.activeEvent) {
+        const beatInterval = Math.min(2.6, Math.max(0.85, 60 / ecg.metrics.bpmEq));
+        const modT = ecg.phaseTime % beatInterval;
+        if (modT < 0.26) {
+          const gentlePulse =
+            Math.exp(-Math.pow((modT - 0.11) / 0.032, 2)) * 0.28 * ecg.metrics.amplitudeScale -
+            Math.exp(-Math.pow((modT - 0.17) / 0.03, 2)) * 0.14 * ecg.metrics.amplitudeScale;
+          value += gentlePulse;
+        }
+      }
+
+      return Math.max(-0.98, Math.min(0.98, value));
+    }
+
+    /**
+     * Bucle principal de renderizado a 60fps del Monitor Sismográfico estilo ECG.
+     */
+    function animateSeismograph(timestamp) {
+      if (!ecg.ctx) return;
+      const dt = Math.min(0.05, Math.max(0.008, (timestamp - ecg.lastFrameTime) / 1000));
+      ecg.lastFrameTime = timestamp;
+
+      const ctx = ecg.ctx;
+      const w = ecg.width;
+      const h = ecg.height;
+      const midY = h / 2;
+
+      const steps = 2;
+      for (let s = 0; s < steps; s++) {
+        ecg.samples[ecg.sweepX] = generateSeismicSample(dt / steps);
+        ecg.sweepX = (ecg.sweepX + 1) % ecg.maxSamples;
+      }
+
+      ctx.fillStyle = '#040914';
+      ctx.fillRect(0, 0, w, h);
+
+      // Cuadrícula tipo osciloscopio médico
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(30, 41, 59, 0.35)';
+      ctx.beginPath();
+      for (let x = 0; x < w; x += 20) {
+        ctx.moveTo(x + 0.5, 0);
+        ctx.lineTo(x + 0.5, h);
+      }
+      for (let y = 0; y < h; y += 20) {
+        ctx.moveTo(0, y + 0.5);
+        ctx.lineTo(w, y + 0.5);
+      }
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(51, 65, 85, 0.45)';
+      ctx.beginPath();
+      for (let x = 0; x < w; x += 100) {
+        ctx.moveTo(x + 0.5, 0);
+        ctx.lineTo(x + 0.5, h);
+      }
+      for (let y = 0; y < h; y += 60) {
+        ctx.moveTo(0, y + 0.5);
+        ctx.lineTo(w, y + 0.5);
+      }
+      ctx.stroke();
+
+      // Línea base central (0.0 g)
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(0, midY);
+      ctx.lineTo(w, midY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Trazo fosforescente con barrido y brecha de borrado
+      const gapSamples = 14;
+      const stepX = w / ecg.maxSamples;
+      const strokeColor = ecg.metrics.strokeColor;
+      const glowColor = ecg.metrics.glowColor;
+
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      for (let i = 1; i < ecg.maxSamples; i++) {
+        const age = (ecg.sweepX - i + ecg.maxSamples) % ecg.maxSamples;
+        if (age < gapSamples) continue;
+
+        const prevIdx = (i - 1 + ecg.maxSamples) % ecg.maxSamples;
+        if (prevIdx > i) continue;
+
+        const alpha = Math.max(0.08, 1 - age / ecg.maxSamples);
+        const x1 = prevIdx * stepX;
+        const y1 = midY - ecg.samples[prevIdx] * (h * 0.42);
+        const x2 = i * stepX;
+        const y2 = midY - ecg.samples[i] * (h * 0.42);
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.strokeStyle = strokeColor;
+        ctx.globalAlpha = alpha;
+        ctx.lineWidth = age < 38 ? 2.4 : 1.7;
+        ctx.shadowColor = glowColor;
+        ctx.shadowBlur = age < 38 ? 12 : 4;
+        ctx.stroke();
+      }
+
+      // Cabezal luminoso
+      const headIdx = (ecg.sweepX - 1 + ecg.maxSamples) % ecg.maxSamples;
+      const headX = headIdx * stepX;
+      const headY = midY - ecg.samples[headIdx] * (h * 0.42);
+
+      ctx.globalAlpha = 0.25;
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(headX, 0);
+      ctx.lineTo(headX, h);
+      ctx.stroke();
+
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#ffffff';
+      ctx.shadowColor = strokeColor;
+      ctx.shadowBlur = 16;
+      ctx.beginPath();
+      ctx.arc(headX, headY, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+
+      requestAnimationFrame(animateSeismograph);
+    }
+
+    /**
+     * Simula un sismo realista para probar el sismógrafo y el audio en cualquier momento.
+     */
+    function simulateSeismicPulse() {
+      const sampleScenarios = [
+        { mag: 6.2, depth: 42, place: 'Simulación: 38 km al SO de Callao, Lima', distanceKm: 52 },
+        { mag: 5.4, depth: 88, place: 'Simulación: 25 km al NE de Ica, Perú', distanceKm: 265 },
+        { mag: 4.6, depth: 28, place: 'Simulación: 18 km al O de Cañete, Lima', distanceKm: 138 },
+      ];
+      const pick = sampleScenarios[Math.floor(Math.random() * sampleScenarios.length)];
+      triggerSeismographForEvent(pick, true);
+      showToast(`Simulando pulso sísmico M ${pick.mag.toFixed(1)} en el sismógrafo ECG.`, 'info');
+    }
+
+    // --- Inicialización y Control del Mapa Leaflet ---
+
+    function initMap() {
+      const container = document.getElementById('map');
+      if (!container) return;
+
+      if (typeof window.L === 'undefined') {
+        container.innerHTML =
+          '<div class="map-fallback">No se pudo cargar la librería del mapa (Leaflet).<br/>Revisa tu conexión a internet y recarga la página.</div>';
+        showToast('No se pudo cargar el mapa (Leaflet).', 'error');
+        return;
+      }
+
+      const peruBounds = L.latLngBounds(
+        [PERU_BBOX.minlatitude, PERU_BBOX.minlongitude],
+        [PERU_BBOX.maxlatitude, PERU_BBOX.maxlongitude]
+      );
+
+      map = L.map(container, {
+        center: PERU_CENTER,
+        zoom: PERU_ZOOM,
+        minZoom: 4,
+        maxZoom: 14,
+        zoomControl: true,
+        worldCopyJump: false,
+        maxBounds: peruBounds.pad(1.2),
+        preferCanvas: true,
+      });
+
+      // Panel propio para etiquetas: encima del mapa base pero debajo de los sismos
+      map.createPane('labels');
+      map.getPane('labels').style.zIndex = 350;
+      map.getPane('labels').style.pointerEvents = 'none';
+
+      // Mapas base SIN API key (CARTO ahora exige clave y muestra "API KEY REQUIRED")
+      const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services';
+      const esriAttribution = 'Tiles &copy; <a href="https://www.esri.com/">Esri</a> &mdash; Esri, HERE, Garmin, &copy; OpenStreetMap';
+
+      darkTileLayer = L.layerGroup([
+        L.tileLayer(`${ESRI}/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}`, {
+          attribution: esriAttribution,
+          maxZoom: 16,
+        }),
+        L.tileLayer(`${ESRI}/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}`, {
+          maxZoom: 16,
+          pane: 'labels',
+        }),
+      ]);
+
+      lightTileLayer = L.tileLayer(`${ESRI}/World_Street_Map/MapServer/tile/{z}/{y}/{x}`, {
+        attribution: esriAttribution,
+        maxZoom: 19,
+      });
+
+      const satelliteLayer = L.tileLayer(`${ESRI}/World_Imagery/MapServer/tile/{z}/{y}/{x}`, {
+        attribution: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics',
+        maxZoom: 19,
+      });
+
+      const osmLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+        maxZoom: 19,
+      });
+
+      // Si los tiles oscuros fallan repetidamente, cambiar a OpenStreetMap automáticamente
+      let darkTileErrors = 0;
+      darkTileLayer.eachLayer((layer) => layer.on('tileerror', () => {
+        darkTileErrors++;
+        if (darkTileErrors === 6 && map.hasLayer(darkTileLayer)) {
+          map.removeLayer(darkTileLayer);
+          osmLayer.addTo(map);
+          state.isDarkMap = false;
+          document.getElementById('map-theme-label').textContent = 'Mapa Oscuro';
+          showToast('El mapa oscuro no respondió; se cambió a OpenStreetMap.', 'info');
+        }
+      }));
+
+      darkTileLayer.addTo(map);
+      L.control.layers(
+        {
+          'Oscuro (Esri)': darkTileLayer,
+          'Calles (Esri)': lightTileLayer,
+          'Satélite (Esri)': satelliteLayer,
+          'OpenStreetMap': osmLayer,
+        },
+        null,
+        { position: 'topright' }
+      ).addTo(map);
+      L.control.scale({ metric: true, imperial: false, position: 'bottomright' }).addTo(map);
+
+      distanceLineLayer = L.layerGroup().addTo(map);
+      pulseLayer = L.layerGroup().addTo(map);
+      markersLayer = L.layerGroup().addTo(map);
+
+      map.fitBounds(peruBounds, { padding: [10, 10] });
+      updateReferenceMarker();
+
+      // Recalcular tamaño cuando el contenedor cambie (Tailwind CDN, fuentes, layout, etc.)
+      const fixSize = () => map && map.invalidateSize({ pan: false });
+      if ('ResizeObserver' in window) {
+        new ResizeObserver(fixSize).observe(container);
+      }
+      [100, 400, 1200].forEach((ms) => setTimeout(fixSize, ms));
+      window.addEventListener('load', fixSize);
+    }
+
+    /**
+     * Escapa texto para insertarlo de forma segura en HTML.
+     */
+    function escapeHtml(str) {
+      return String(str ?? '').replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+      })[c]);
+    }
+
+    /**
+     * Coloca o actualiza el marcador de referencia (Lima o ubicación real del usuario).
+     */
+    function updateReferenceMarker() {
+      if (!map) return;
+      if (referenceMarker) {
+        map.removeLayer(referenceMarker);
+      }
+
+      const ref = state.userLocation;
+      const iconHtml = `
+        <div style="width:14px;height:14px;border-radius:9999px;background:#38bdf8;border:2.5px solid #ffffff;box-shadow:0 0 12px rgba(56,189,248,0.9);"></div>
+      `;
+      const refIcon = L.divIcon({
+        html: iconHtml,
+        className: '',
+        iconSize: [14, 14],
+        iconAnchor: [7, 7],
+      });
+
+      referenceMarker = L.marker([ref.lat, ref.lon], { icon: refIcon })
+        .addTo(map)
+        .bindPopup(`<div class="text-xs font-semibold text-cyan-300">Punto de referencia: ${ref.isCustom ? 'Tu ubicación' : 'Lima, Perú'}</div>`);
+    }
+
+    /**
+     * Coloca el anillo pulsante en el epicentro seleccionado.
+     */
+    function setPulseOnEarthquake(eq) {
+      if (!pulseLayer) return;
+      pulseLayer.clearLayers();
+      if (!eq) return;
+
+      const depthInfo = getDepthInfo(eq.depth);
+      const size = Math.max(36, eq.mag * 9);
+      const pulseIcon = L.divIcon({
+        className: '',
+        html: `<div class="seismic-pulse-ring" style="--pulse-color:${depthInfo.color}; --pulse-bg:${depthInfo.bgRgba};"></div>`,
+        iconSize: [size, size],
+        iconAnchor: [size / 2, size / 2],
+      });
+
+      L.marker([eq.lat, eq.lon], { icon: pulseIcon, interactive: false }).addTo(pulseLayer);
+    }
+
+    /**
+     * Dibuja una línea punteada elegante entre el epicentro seleccionado y Lima o el usuario.
+     */
+    function drawDistanceLine(eq) {
+      if (!distanceLineLayer) return;
+      distanceLineLayer.clearLayers();
+      if (!eq) return;
+
+      const ref = state.userLocation;
+      const depthInfo = getDepthInfo(eq.depth);
+      const line = L.polyline(
+        [
+          [eq.lat, eq.lon],
+          [ref.lat, ref.lon],
+        ],
+        {
+          color: depthInfo.color,
+          weight: 2,
+          opacity: 0.78,
+          dashArray: '6, 8',
+        }
+      );
+
+      line.bindTooltip(
+        `${Math.round(eq.distanceKm).toLocaleString('es-PE')} km a ${ref.isCustom ? 'tu ubicación' : 'Lima'}`,
+        { permanent: true, direction: 'center', className: 'distance-line-tooltip' }
+      );
+
+      line.addTo(distanceLineLayer);
+    }
+
+    /**
+     * Construye el HTML del popup de Leaflet para un sismo.
+     */
+    function buildPopupHtml(eq) {
+      const depthInfo = getDepthInfo(eq.depth);
+      const refName = state.userLocation.isCustom ? 'tu ubicación' : 'Lima';
+      return `
+        <div class="space-y-2 min-w-[210px] font-sans">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-mono text-base font-extrabold text-white">M ${eq.mag.toFixed(1)}</span>
+            <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${depthInfo.badgeClass}">
+              ${depthInfo.category}
+            </span>
+          </div>
+          <p class="text-xs font-medium text-slate-200 leading-snug">${escapeHtml(eq.place)}</p>
+          <div class="grid grid-cols-2 gap-1.5 text-[11px] text-slate-300 pt-1 border-t border-slate-700/80">
+            <div><span class="text-slate-400">Prof:</span> <strong class="font-mono">${eq.depth.toFixed(1)} km</strong></div>
+            <div><span class="text-slate-400">Dist:</span> <strong class="font-mono">${Math.round(eq.distanceKm)} km</strong></div>
+          </div>
+          <div class="text-[10px] text-slate-400">
+            ${formatPeruDateTime(eq.time)} (a ${refName})
+          </div>
+          ${eq.url ? `<a href="${eq.url}" target="_blank" rel="noopener noreferrer" class="inline-block text-[11px] font-semibold text-cyan-400 hover:text-cyan-300 underline">Ver ficha oficial USGS &rarr;</a>` : ''}
+        </div>
+      `;
+    }
+
+    // --- Consulta en Vivo al USGS ---
+
+    async function fetchEarthquakes(isManual = false) {
+      if (state.isLoading) return;
+      state.isLoading = true;
+
+      const refreshIcon = document.getElementById('refresh-icon');
+      const errorBanner = document.getElementById('error-banner');
+      if (refreshIcon) refreshIcon.classList.add('animate-spin');
+      if (errorBanner) errorBanner.classList.add('hidden');
+
+      try {
+        const startTime = new Date(Date.now() - state.timeframeDays * 24 * 60 * 60 * 1000).toISOString();
+        const params = new URLSearchParams({
+          format: 'geojson',
+          starttime: startTime,
+          minmagnitude: String(state.minMagnitude),
+          minlatitude: String(PERU_BBOX.minlatitude),
+          maxlatitude: String(PERU_BBOX.maxlatitude),
+          minlongitude: String(PERU_BBOX.minlongitude),
+          maxlongitude: String(PERU_BBOX.maxlongitude),
+          orderby: 'time',
+          limit: '300',
+        });
+
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 15000);
+        let response;
+        try {
+          response = await fetch(`${USGS_ENDPOINT}?${params.toString()}`, { signal: controller.signal });
+        } finally {
+          clearTimeout(timeoutId);
+        }
+        if (!response.ok) {
+          throw new Error(`Error HTTP ${response.status} al consultar USGS`);
+        }
+
+        const data = await response.json();
+        const features = Array.isArray(data.features) ? data.features : [];
+
+        state.earthquakes = features
+          .filter((f) => f && f.geometry && Array.isArray(f.geometry.coordinates) && f.properties && f.properties.mag !== null)
+          .map((f) => {
+            const [lon, lat, depth] = f.geometry.coordinates;
+            const distanceKm = calculateHaversineKm(state.userLocation.lat, state.userLocation.lon, lat, lon);
+            return {
+              id: f.id,
+              mag: Number(f.properties.mag) || 0,
+              place: f.properties.place || 'Territorio peruano',
+              time: f.properties.time || Date.now(),
+              url: f.properties.url || '',
+              lat: Number(lat),
+              lon: Number(lon),
+              depth: Math.max(0, Number(depth) || 0),
+              distanceKm,
+            };
+          });
+
+        document.getElementById('kpi-last-updated').textContent =
+          `Última consulta: ${formatPeruDateTime(Date.now())}`;
+
+        // Detección automática de sismos nuevos en actualizaciones posteriores
+        const newlyDetected = [];
+        if (state.hasInitialLoad) {
+          state.earthquakes.forEach((eq) => {
+            if (!state.knownIds.has(eq.id)) {
+              newlyDetected.push(eq);
+            }
+          });
+        }
+        state.earthquakes.forEach((eq) => state.knownIds.add(eq.id));
+        state.hasInitialLoad = true;
+
+        renderAll();
+
+        if (newlyDetected.length > 0) {
+          const newest = newlyDetected.sort((a, b) => b.time - a.time)[0];
+          state.latestNewQuakeId = newest.id;
+          state.selectedId = newest.id;
+          showNewQuakeBanner(newest);
+          triggerSeismographForEvent(newest, false);
+          setPulseOnEarthquake(newest);
+          drawDistanceLine(newest);
+          highlightFeedCard(newest.id);
+        } else if (!ecg.activeEvent && state.earthquakes.length > 0) {
+          const latest = [...state.earthquakes].sort((a, b) => b.time - a.time)[0];
+          state.selectedId = latest.id;
+          triggerSeismographForEvent(latest, false);
+          drawDistanceLine(latest);
+        }
+
+        if (isManual) {
+          showToast(`Datos actualizados: ${state.earthquakes.length} sismos encontrados.`, 'success');
+        }
+      } catch (err) {
+        console.error('Error al obtener datos del USGS:', err);
+        if (errorBanner) {
+          document.getElementById('error-banner-text').textContent =
+          `Error de conexión con el USGS (${err.name === 'AbortError' ? 'tiempo de espera agotado' : err.message}). Verifica tu conexión e intenta de nuevo.`;
+          errorBanner.classList.remove('hidden');
+        }
+        showToast('No se pudo actualizar la información sísmica.', 'error');
+      } finally {
+        state.isLoading = false;
+        state.countdown = AUTO_REFRESH_SECONDS;
+        if (refreshIcon) refreshIcon.classList.remove('animate-spin');
+      }
+    }
+
+    /**
+     * Recalcula distancias cuando el usuario cambia entre Lima y su ubicación real.
+     */
+    function recalculateDistances() {
+      state.earthquakes.forEach((eq) => {
+        eq.distanceKm = calculateHaversineKm(state.userLocation.lat, state.userLocation.lon, eq.lat, eq.lon);
+      });
+      updateReferenceMarker();
+      renderAll();
+
+      const activeEq = state.earthquakes.find((e) => e.id === state.selectedId);
+      if (activeEq) {
+        drawDistanceLine(activeEq);
+        triggerSeismographForEvent(activeEq, false);
+      }
+    }
+
+    /**
+     * Muestra el banner superior de alerta cuando entra un sismo nuevo en la API.
+     */
+    function showNewQuakeBanner(eq) {
+      const banner = document.getElementById('new-quake-banner');
+      const text = document.getElementById('new-quake-text');
+      text.textContent = `Magnitud ${eq.mag.toFixed(1)} Mw — ${eq.place} (Prof: ${eq.depth.toFixed(0)} km, ${formatPeruDateTime(eq.time)})`;
+      banner.classList.remove('hidden');
+      showToast(`¡Nuevo sismo detectado! M ${eq.mag.toFixed(1)} en ${eq.place}`, 'error');
+    }
+
+    /**
+     * Devuelve los sismos ordenados según el selector activo.
+     */
+    function getSortedEarthquakes() {
+      const list = [...state.earthquakes];
+      if (state.sortBy === 'magnitude') {
+        return list.sort((a, b) => b.mag - a.mag || b.time - a.time);
+      }
+      if (state.sortBy === 'distance') {
+        return list.sort((a, b) => a.distanceKm - b.distanceKm || b.time - a.time);
+      }
+      return list.sort((a, b) => b.time - a.time);
+    }
+
+    // --- Renderizado General (KPIs, Mapa, Feed, Gráficos) ---
+
+    function renderAll() {
+      renderKPIs();
+      renderMapMarkers();
+      renderFeed();
+      renderCharts();
+    }
+
+    function renderKPIs() {
+      const list = state.earthquakes;
+      const periodText = state.timeframeDays === 1 ? '24 horas' : `${state.timeframeDays} días`;
+      document.getElementById('kpi-period-tag').textContent = periodText;
+      document.getElementById('kpi-ref-badge').textContent = state.userLocation.isCustom ? 'a ti' : 'a Lima';
+
+      if (list.length === 0) {
+        document.getElementById('kpi-total').textContent = '0';
+        document.getElementById('kpi-max-mag').textContent = '--';
+        document.getElementById('kpi-max-depth').textContent = 'Prof: -- km';
+        document.getElementById('kpi-max-place').textContent = 'Sin eventos en este filtro';
+        document.getElementById('kpi-nearest-dist').textContent = '--';
+        document.getElementById('kpi-nearest-info').textContent = 'Sin eventos en este filtro';
+        document.getElementById('kpi-avg-depth').textContent = '--';
+        document.getElementById('bar-shallow').style.width = '0%';
+        document.getElementById('bar-inter').style.width = '0%';
+        document.getElementById('bar-deep').style.width = '0%';
+        document.getElementById('pct-shallow').textContent = '0%';
+        document.getElementById('pct-inter').textContent = '0%';
+        document.getElementById('pct-deep').textContent = '0%';
+        return;
+      }
+
+      document.getElementById('kpi-total').textContent = list.length;
+
+      // 1. Mayor magnitud
+      const maxEq = list.reduce((best, cur) => (cur.mag > best.mag ? cur : best), list[0]);
+      document.getElementById('kpi-max-mag').textContent = maxEq.mag.toFixed(1);
+      document.getElementById('kpi-max-depth').textContent = `Prof: ${maxEq.depth.toFixed(0)} km`;
+      document.getElementById('kpi-max-place').textContent = maxEq.place;
+
+      // 2. Más cercano
+      const nearestEq = list.reduce((best, cur) => (cur.distanceKm < best.distanceKm ? cur : best), list[0]);
+      document.getElementById('kpi-nearest-dist').textContent = Math.round(nearestEq.distanceKm).toLocaleString('es-PE');
+      document.getElementById('kpi-nearest-info').textContent = `M ${nearestEq.mag.toFixed(1)} • ${nearestEq.place}`;
+
+      // 3. Profundidad promedio y desglose
+      let sumDepth = 0;
+      let shallow = 0;
+      let inter = 0;
+      let deep = 0;
+      list.forEach((eq) => {
+        sumDepth += eq.depth;
+        if (eq.depth < 60) shallow++;
+        else if (eq.depth <= 120) inter++;
+        else deep++;
+      });
+
+      const avgDepth = sumDepth / list.length;
+      const pctShallow = Math.round((shallow / list.length) * 100);
+      const pctInter = Math.round((inter / list.length) * 100);
+      const pctDeep = Math.max(0, 100 - pctShallow - pctInter);
+
+      document.getElementById('kpi-avg-depth').textContent = avgDepth.toFixed(1);
+      document.getElementById('bar-shallow').style.width = `${pctShallow}%`;
+      document.getElementById('bar-inter').style.width = `${pctInter}%`;
+      document.getElementById('bar-deep').style.width = `${pctDeep}%`;
+      document.getElementById('pct-shallow').textContent = `${pctShallow}%`;
+      document.getElementById('pct-inter').textContent = `${pctInter}%`;
+      document.getElementById('pct-deep').textContent = `${pctDeep}%`;
+    }
+
+    function renderMapMarkers() {
+      if (!markersLayer) return;
+      markersLayer.clearLayers();
+      markerMap.clear();
+
+      if (state.earthquakes.length === 0) {
+        if (pulseLayer) pulseLayer.clearLayers();
+        if (distanceLineLayer) distanceLineLayer.clearLayers();
+        return;
+      }
+
+      state.earthquakes.forEach((eq) => {
+        const depthInfo = getDepthInfo(eq.depth);
+        const radius = Math.max(5.5, Math.pow(eq.mag, 1.75) * 0.95);
+
+        const circle = L.circleMarker([eq.lat, eq.lon], {
+          radius,
+          fillColor: depthInfo.color,
+          color: '#ffffff',
+          weight: 1.2,
+          opacity: 0.85,
+          fillOpacity: 0.72,
+        });
+
+        circle.bindPopup(buildPopupHtml(eq), { maxWidth: 300 });
+        circle.on('click', () => {
+          state.selectedId = eq.id;
+          setPulseOnEarthquake(eq);
+          drawDistanceLine(eq);
+          highlightFeedCard(eq.id);
+          triggerSeismographForEvent(eq, false);
+        });
+
+        circle.addTo(markersLayer);
+        markerMap.set(eq.id, circle);
+      });
+
+      const targetEq =
+        state.earthquakes.find((e) => e.id === state.selectedId) ||
+        [...state.earthquakes].sort((a, b) => b.time - a.time)[0];
+
+      setPulseOnEarthquake(targetEq);
+      drawDistanceLine(targetEq);
+    }
+
+    function renderFeed() {
+      const container = document.getElementById('quake-feed-list');
+      const countBadge = document.getElementById('feed-count-badge');
+      const sorted = getSortedEarthquakes();
+      countBadge.textContent = sorted.length;
+
+      if (sorted.length === 0) {
+        container.innerHTML = `
+          <div class="text-center py-12 px-4 text-slate-400 text-sm">
+            No se encontraron sismos con los filtros actuales. Prueba reducir la magnitud mínima o ampliar el periodo.
+          </div>
+        `;
+        return;
+      }
+
+      const refName = state.userLocation.isCustom ? 'ti' : 'Lima';
+      container.innerHTML = sorted
+        .map((eq) => {
+          const depthInfo = getDepthInfo(eq.depth);
+          const isSelected = eq.id === state.selectedId;
+          const borderClass = isSelected
+            ? 'border-cyan-400/80 bg-slate-800/90 ring-1 ring-cyan-400/30'
+            : 'border-slate-800 bg-slate-950/60 hover:bg-slate-800/60 hover:border-slate-700';
+
+          return `
+            <button
+              type="button"
+              data-quake-id="${eq.id}"
+              class="quake-card w-full text-left rounded-xl border p-3 transition flex items-start gap-3 ${borderClass}"
+            >
+              <div class="flex flex-col items-center justify-center w-12 h-12 rounded-xl border shrink-0 font-mono ${depthInfo.magBgClass}">
+                <span class="text-base font-extrabold leading-none">${eq.mag.toFixed(1)}</span>
+                <span class="text-[9px] uppercase opacity-80 mt-0.5">Mw</span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center justify-between gap-2">
+                  <p class="text-xs sm:text-sm font-semibold text-slate-100 truncate">${escapeHtml(eq.place)}</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-400 mt-1">
+                  <span>Prof: <strong class="text-slate-200 font-mono">${eq.depth.toFixed(0)} km</strong></span>
+                  <span>&bull;</span>
+                  <span>A <strong class="text-cyan-300 font-mono">${Math.round(eq.distanceKm)} km</strong> de ${refName}</span>
+                </div>
+                <div class="flex items-center justify-between mt-1.5 text-[10px] text-slate-500">
+                  <span>${formatPeruDateTime(eq.time)}</span>
+                  <span class="font-mono text-slate-400">${formatRelativeTime(eq.time)}</span>
+                </div>
+              </div>
+            </button>
+          `;
+        })
+        .join('');
+    }
+
+    function highlightFeedCard(id) {
+      document.querySelectorAll('.quake-card').forEach((card) => {
+        const isMatch = card.getAttribute('data-quake-id') === id;
+        card.classList.toggle('border-cyan-400/80', isMatch);
+        card.classList.toggle('bg-slate-800/90', isMatch);
+        card.classList.toggle('ring-1', isMatch);
+        card.classList.toggle('ring-cyan-400/30', isMatch);
+        card.classList.toggle('border-slate-800', !isMatch);
+        card.classList.toggle('bg-slate-950/60', !isMatch);
+        if (isMatch) {
+          card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      });
+    }
+
+    /**
+     * Vuela suavemente al epicentro seleccionado, abre su popup, dibuja la línea
+     * de distancia y dispara su firma de frecuencia en el sismógrafo ECG.
+     */
+    function selectEarthquake(id) {
+      const eq = state.earthquakes.find((e) => e.id === id);
+      if (!eq) return;
+
+      state.selectedId = id;
+      setPulseOnEarthquake(eq);
+      drawDistanceLine(eq);
+      highlightFeedCard(id);
+      triggerSeismographForEvent(eq, false);
+
+      const marker = markerMap.get(id);
+      if (map && marker) {
+        map.flyTo([eq.lat, eq.lon], 7, { duration: 1.05 });
+        setTimeout(() => {
+          marker.openPopup();
+        }, 450);
+      }
+    }
+
+    // --- Gráficos Analíticos (Chart.js) ---
+
+    function renderCharts() {
+      if (typeof window.Chart === 'undefined') return;
+      renderTimelineChart();
+      renderScatterChart();
+    }
+
+    function renderTimelineChart() {
+      const ctx = document.getElementById('chart-timeline');
+      if (!ctx) return;
+
+      if (timelineChart) {
+        timelineChart.destroy();
+      }
+
+      const chronological = [...state.earthquakes].sort((a, b) => a.time - b.time);
+      const labels = chronological.map((eq) => formatPeruDateTime(eq.time));
+      const values = chronological.map((eq) => eq.mag);
+
+      timelineChart = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [
+            {
+              label: 'Magnitud (Mw)',
+              data: values,
+              borderColor: '#38bdf8',
+              backgroundColor: 'rgba(56, 189, 248, 0.14)',
+              borderWidth: 2,
+              fill: true,
+              tension: 0.3,
+              pointRadius: chronological.length > 60 ? 2 : 4,
+              pointHoverRadius: 6,
+              pointBackgroundColor: chronological.map((eq) => getDepthInfo(eq.depth).color),
+              pointBorderColor: '#0f172a',
+              pointBorderWidth: 1,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: 'rgba(15, 23, 42, 0.95)',
+              titleColor: '#f8fafc',
+              bodyColor: '#cbd5e1',
+              borderColor: '#334155',
+              borderWidth: 1,
+              callbacks: {
+                afterLabel: (context) => {
+                  const eq = chronological[context.dataIndex];
+                  return eq ? `${eq.place} (Prof: ${eq.depth.toFixed(0)} km)` : '';
+                },
+              },
+            },
+          },
+          scales: {
+            x: {
+              ticks: { color: '#64748b', maxTicksLimit: 6, font: { size: 10 } },
+              grid: { color: 'rgba(30, 41, 59, 0.5)' },
+            },
+            y: {
+              suggestedMin: 2,
+              ticks: { color: '#94a3b8', font: { size: 11 } },
+              grid: { color: 'rgba(30, 41, 59, 0.5)' },
+              title: { display: true, text: 'Magnitud (Mw)', color: '#64748b', font: { size: 11 } },
+            },
+          },
+        },
+      });
+    }
+
+    function renderScatterChart() {
+      const ctx = document.getElementById('chart-scatter');
+      if (!ctx) return;
+
+      if (scatterChart) {
+        scatterChart.destroy();
+      }
+
+      const shallowPts = [];
+      const interPts = [];
+      const deepPts = [];
+
+      state.earthquakes.forEach((eq) => {
+        const pt = { x: eq.mag, y: eq.depth, eq };
+        if (eq.depth < 60) shallowPts.push(pt);
+        else if (eq.depth <= 120) interPts.push(pt);
+        else deepPts.push(pt);
+      });
+
+      scatterChart = new Chart(ctx, {
+        type: 'scatter',
+        data: {
+          datasets: [
+            {
+              label: 'Superficial (<60 km)',
+              data: shallowPts,
+              backgroundColor: 'rgba(239, 68, 68, 0.78)',
+              borderColor: '#ef4444',
+              pointRadius: 5.5,
+              pointHoverRadius: 8,
+            },
+            {
+              label: 'Intermedio (60–120 km)',
+              data: interPts,
+              backgroundColor: 'rgba(245, 158, 11, 0.78)',
+              borderColor: '#f59e0b',
+              pointRadius: 5.5,
+              pointHoverRadius: 8,
+            },
+            {
+              label: 'Profundo (>120 km)',
+              data: deepPts,
+              backgroundColor: 'rgba(6, 182, 212, 0.78)',
+              borderColor: '#06b6d4',
+              pointRadius: 5.5,
+              pointHoverRadius: 8,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: {
+              labels: { color: '#cbd5e1', boxWidth: 10, font: { size: 11 } },
+            },
+            tooltip: {
+              backgroundColor: 'rgba(15, 23, 42, 0.95)',
+              titleColor: '#f8fafc',
+              bodyColor: '#cbd5e1',
+              borderColor: '#334155',
+              borderWidth: 1,
+              callbacks: {
+                label: (context) => {
+                  const eq = context.raw.eq;
+                  return `M ${eq.mag.toFixed(1)} | Prof: ${eq.depth.toFixed(1)} km — ${eq.place}`;
+                },
+              },
+            },
+          },
+          scales: {
+            x: {
+              ticks: { color: '#94a3b8', font: { size: 11 } },
+              grid: { color: 'rgba(30, 41, 59, 0.5)' },
+              title: { display: true, text: 'Magnitud (Mw)', color: '#64748b', font: { size: 11 } },
+            },
+            y: {
+              reverse: true,
+              beginAtZero: true,
+              ticks: { color: '#94a3b8', font: { size: 11 } },
+              grid: { color: 'rgba(30, 41, 59, 0.5)' },
+              title: { display: true, text: 'Profundidad (km)', color: '#64748b', font: { size: 11 } },
+            },
+          },
+        },
+      });
+    }
+
+    // --- Temporizador de Auto-Actualización y Eventos UI ---
+
+    function startAutoRefreshTimer() {
+      if (countdownInterval) clearInterval(countdownInterval);
+      countdownInterval = setInterval(() => {
+        // No consumir la API mientras la pestaña está oculta
+        if (document.hidden) return;
+        state.countdown -= 1;
+        if (state.countdown <= 0) {
+          state.countdown = AUTO_REFRESH_SECONDS;
+          fetchEarthquakes(false);
+        }
+        const el = document.getElementById('refresh-countdown');
+        if (el) {
+          el.textContent = `Próx. actualización: ${state.countdown}s`;
+        }
+      }, 1000);
+    }
+
+    function bindEvents() {
+      // Clic en tarjetas del feed (delegación: un solo listener)
+      document.getElementById('quake-feed-list').addEventListener('click', (e) => {
+        const card = e.target.closest('.quake-card');
+        if (card) selectEarthquake(card.getAttribute('data-quake-id'));
+      });
+
+      // Filtros superiores
+      document.getElementById('filter-days').addEventListener('change', (e) => {
+        state.timeframeDays = Number(e.target.value);
+        fetchEarthquakes(false);
+      });
+
+      document.getElementById('filter-minmag').addEventListener('change', (e) => {
+        state.minMagnitude = Number(e.target.value);
+        fetchEarthquakes(false);
+      });
+
+      document.getElementById('filter-sort').addEventListener('change', (e) => {
+        state.sortBy = e.target.value;
+        renderFeed();
+      });
+
+      // Actualización manual y reintento
+      document.getElementById('btn-refresh').addEventListener('click', () => fetchEarthquakes(true));
+      document.getElementById('btn-retry-fetch').addEventListener('click', () => fetchEarthquakes(true));
+
+      // Cambiar tema de mapa (Oscuro / Claro)
+      document.getElementById('btn-toggle-map-theme').addEventListener('click', () => {
+        if (!map) return;
+        state.isDarkMap = !state.isDarkMap;
+        // Quitar cualquier mapa base activo (incluido el elegido en el control de capas)
+        map.eachLayer((layer) => {
+          if (layer instanceof L.TileLayer) map.removeLayer(layer);
+        });
+        if (map.hasLayer(darkTileLayer)) map.removeLayer(darkTileLayer);
+        if (state.isDarkMap) {
+          darkTileLayer.addTo(map);
+          document.getElementById('map-theme-label').textContent = 'Mapa Claro';
+        } else {
+          lightTileLayer.addTo(map);
+          document.getElementById('map-theme-label').textContent = 'Mapa Oscuro';
+        }
+      });
+
+      // Geolocalización del navegador
+      document.getElementById('btn-geolocate').addEventListener('click', () => {
+        if (!navigator.geolocation) {
+          showToast('Tu navegador no soporta geolocalización.', 'error');
+          return;
+        }
+        showToast('Obteniendo tu ubicación...', 'info');
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            state.userLocation = {
+              lat: pos.coords.latitude,
+              lon: pos.coords.longitude,
+              label: 'Tu ubicación',
+              isCustom: true,
+            };
+            document.getElementById('geolocate-label').textContent = 'Ref: Mi ubicación';
+            recalculateDistances();
+            showToast('Distancias recalculadas desde tu ubicación actual.', 'success');
+          },
+          () => {
+            showToast('No se pudo obtener tu ubicación. Se mantiene Lima como referencia.', 'error');
+          },
+          { enableHighAccuracy: false, timeout: 8000 }
+        );
+      });
+
+      // Ajustar tamaño del mapa y del sismógrafo al redimensionar pantalla
+      window.addEventListener('resize', () => {
+        if (map) map.invalidateSize();
+        resizeSeismograph();
+      });
+
+      // Controles del Monitor Sismográfico ECG
+      document.getElementById('btn-toggle-audio').addEventListener('click', () => {
+        state.audioEnabled = !state.audioEnabled;
+        document.getElementById('audio-icon-muted').classList.toggle('hidden', state.audioEnabled);
+        document.getElementById('audio-icon-on').classList.toggle('hidden', !state.audioEnabled);
+        document.getElementById('audio-btn-label').textContent = state.audioEnabled ? 'Audio: Activo' : 'Audio: Silenciado';
+        if (state.audioEnabled) {
+          playMonitorBeep(false);
+          showToast('Audio de alerta sísmica activado.', 'success');
+        } else {
+          showToast('Audio silenciado.', 'info');
+        }
+      });
+
+      document.getElementById('btn-replay-wave').addEventListener('click', () => {
+        const target =
+          ecg.activeEvent ||
+          state.earthquakes.find((e) => e.id === state.selectedId) ||
+          state.earthquakes[0];
+        if (target) {
+          triggerSeismographForEvent(target, false);
+        } else {
+          simulateSeismicPulse();
+        }
+      });
+
+      document.getElementById('btn-simulate-pulse').addEventListener('click', simulateSeismicPulse);
+
+      // Botones del banner de nuevo sismo detectado
+      document.getElementById('btn-focus-new-quake').addEventListener('click', () => {
+        if (state.latestNewQuakeId) {
+          selectEarthquake(state.latestNewQuakeId);
+        }
+        document.getElementById('new-quake-banner').classList.add('hidden');
+      });
+
+      document.getElementById('btn-dismiss-alert').addEventListener('click', () => {
+        document.getElementById('new-quake-banner').classList.add('hidden');
+      });
+    }
+
+    // --- Arranque de la Aplicación ---
+    // Cada módulo arranca aislado: si uno falla (p.ej. CDN caído), el resto sigue funcionando.
+    function safeRun(name, fn) {
+      try {
+        fn();
+      } catch (err) {
+        console.error(`Error inicializando ${name}:`, err);
+      }
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      safeRun('mapa', initMap);
+      safeRun('sismógrafo', initSeismograph);
+      safeRun('eventos', bindEvents);
+      fetchEarthquakes(false);
+      startAutoRefreshTimer();
+    });
+  </script>
+</body>
+</html>
